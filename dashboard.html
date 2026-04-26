@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OS Security Monitor — C Backend Framework</title>
+<style>
+  :root {
+    --green:   #00ff41;
+    --green2:  #00cc33;
+    --red:     #ff2222;
+    --orange:  #ff8800;
+    --yellow:  #ffdd00;
+    --cyan:    #00ffff;
+    --bg:      #000000;
+    --panel:   #020f02;
+    --border:  #003300;
+    --dim:     #005500;
+    --text:    #00cc33;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--green);
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 13px;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── SCANLINES ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 2px,
+      rgba(0,255,65,.03) 2px, rgba(0,255,65,.03) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* ── HEADER ── */
+  header {
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #000;
+    position: sticky; top: 0; z-index: 100;
+  }
+  .logo {
+    font-size: 17px;
+    font-weight: bold;
+    color: var(--green);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+  .logo span { color: var(--cyan); }
+  .header-right { display: flex; align-items: center; gap: 20px; }
+  .clock { color: var(--dim); font-size: 11px; letter-spacing: 1px; }
+  .badge {
+    background: var(--green);
+    color: #000;
+    font-size: 10px;
+    padding: 3px 8px;
+    font-weight: bold;
+    letter-spacing: 1px;
+  }
+
+  /* ── SYSTEM STATUS BAR ── */
+  #status-bar {
+    padding: 8px 24px;
+    background: #010a01;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 32px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .stat-item { display: flex; align-items: center; gap: 8px; }
+  .stat-label { color: var(--dim); font-size: 11px; letter-spacing: 1px; }
+  .stat-val { font-weight: bold; font-size: 13px; transition: color .3s; }
+  #sys-status { color: var(--green); }
+  #risk-level { color: var(--green); }
+  #last-attack { color: var(--dim); }
+  #healed-count { color: var(--cyan); }
+  .blink { animation: blink 1s step-end infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* ── MAIN GRID ── */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-rows: auto auto;
+    gap: 16px;
+    padding: 16px 24px;
+  }
+
+  /* ── PANEL ── */
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 16px;
+    position: relative;
+    transition: border-color .4s, box-shadow .4s;
+  }
+  .panel.danger {
+    border-color: var(--red);
+    box-shadow: 0 0 20px rgba(255,34,34,.3), inset 0 0 30px rgba(255,0,0,.05);
+  }
+  .panel.healing {
+    border-color: var(--orange);
+    box-shadow: 0 0 16px rgba(255,136,0,.25);
+  }
+  .panel.safe {
+    border-color: var(--green2);
+    box-shadow: 0 0 10px rgba(0,255,65,.1);
+  }
+  .panel-title {
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--dim);
+    text-transform: uppercase;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .panel-title .icon { font-size: 14px; }
+
+  /* ── PROGRESS BAR ── */
+  .progress-track {
+    display: flex;
+    gap: 4px;
+    margin: 10px 0;
+  }
+  .prog-seg {
+    flex: 1;
+    height: 4px;
+    background: #0a1a0a;
+    border: 1px solid #002200;
+    transition: background .4s, border-color .4s;
+  }
+  .prog-seg.detect  { background: var(--red);    border-color: var(--red); }
+  .prog-seg.mitigate{ background: var(--orange);  border-color: var(--orange); }
+  .prog-seg.heal    { background: var(--orange);  border-color: var(--orange); }
+  .prog-seg.secure  { background: var(--green);   border-color: var(--green); }
+
+  /* ── PHASE LABEL ── */
+  .phase-labels {
+    display: flex;
+    gap: 4px;
+    font-size: 8px;
+    color: var(--dim);
+    margin-bottom: 10px;
+    letter-spacing: 1px;
+  }
+  .phase-labels span { flex: 1; text-align: center; }
+
+  /* ── ATTACK TYPE LABEL ── */
+  .atk-type {
+    font-size: 15px;
+    font-weight: bold;
+    color: var(--green);
+    margin-bottom: 6px;
+    letter-spacing: 1px;
+  }
+
+  /* ── INPUT FIELDS ── */
+  .input-group { margin-top: 10px; }
+  .input-group label { color: var(--dim); font-size: 10px; letter-spacing: 1px; display: block; margin-bottom: 4px; }
+  .input-group input {
+    background: #000;
+    border: 1px solid var(--border);
+    color: var(--green);
+    font-family: 'Courier New', monospace;
+    font-size: 12px;
+    padding: 6px 8px;
+    width: 100%;
+    outline: none;
+    transition: border-color .3s;
+  }
+  .input-group input:focus { border-color: var(--green2); }
+
+  /* ── BUTTONS ── */
+  .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+  .btn {
+    flex: 1;
+    background: transparent;
+    border: 1px solid var(--dim);
+    color: var(--green);
+    font-family: 'Courier New', monospace;
+    font-size: 11px;
+    padding: 7px 4px;
+    cursor: pointer;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    transition: all .2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--green); color: #000; background: var(--green); }
+  .btn.auto { border-color: var(--orange); color: var(--orange); }
+  .btn.auto:hover:not(:disabled) { background: var(--orange); color: #000; border-color: var(--orange); }
+  .btn:disabled { opacity: .35; cursor: not-allowed; }
+
+  /* ── RESULT BOX ── */
+  .result-box {
+    margin-top: 10px;
+    font-size: 11px;
+    line-height: 1.7;
+    min-height: 70px;
+    padding: 8px;
+    background: #000;
+    border: 1px solid #001800;
+    color: var(--text);
+    transition: all .3s;
+  }
+  .r-detect   { color: var(--red); }
+  .r-mitigate { color: var(--orange); }
+  .r-heal     { color: var(--yellow); }
+  .r-secure   { color: var(--green); }
+  .r-prev     { color: var(--cyan); }
+
+  /* ── BUFFER LIVE STRIP ── */
+  #buf-live {
+    font-size: 20px;
+    letter-spacing: 3px;
+    font-weight: bold;
+    color: var(--green);
+    min-height: 28px;
+    margin: 6px 0;
+    word-break: break-all;
+    transition: color .3s;
+  }
+
+  /* ── C CODE SECTION (spans all 3 cols) ── */
+  .c-section {
+    grid-column: 1 / -1;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 16px;
+  }
+  .c-tabs { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+  .c-tab {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--dim);
+    font-family: 'Courier New', monospace;
+    font-size: 10px;
+    padding: 4px 12px;
+    cursor: pointer;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    transition: all .2s;
+  }
+  .c-tab.active, .c-tab:hover { border-color: var(--green); color: var(--green); background: #001500; }
+  .c-code {
+    background: #000;
+    border: 1px solid #001a00;
+    padding: 14px;
+    font-size: 12px;
+    line-height: 1.8;
+    overflow-x: auto;
+    white-space: pre;
+    display: none;
+    color: #aaffaa;
+    max-height: 260px;
+    overflow-y: auto;
+  }
+  .c-code.active { display: block; }
+  .kw  { color: #00ccff; }
+  .fn  { color: #ffff00; }
+  .str { color: #ff8844; }
+  .cmt { color: #336633; font-style: italic; }
+  .num { color: #ff6688; }
+
+  /* ── LOG PANEL (spans all 3 cols) ── */
+  .log-section {
+    grid-column: 1 / -1;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 16px;
+  }
+  .log-header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .log-title { font-size: 11px; letter-spacing: 2px; color: var(--dim); text-transform: uppercase; }
+  .log-clear {
+    background: transparent; border: 1px solid var(--border);
+    color: var(--dim); font-family: 'Courier New', monospace;
+    font-size: 10px; padding: 3px 10px; cursor: pointer; letter-spacing: 1px;
+    transition: all .2s;
+  }
+  .log-clear:hover { border-color: var(--red); color: var(--red); }
+  #log-box {
+    background: #000;
+    border: 1px solid #001500;
+    height: 180px;
+    overflow-y: auto;
+    padding: 10px;
+    font-size: 11px;
+    line-height: 1.9;
+    scroll-behavior: smooth;
+  }
+  .log-line { margin-bottom: 2px; }
+  .log-ts { color: #004400; margin-right: 8px; }
+  .log-detect   { color: var(--red); }
+  .log-mitigate { color: var(--orange); }
+  .log-heal     { color: var(--yellow); }
+  .log-secure   { color: var(--green); }
+  .log-info     { color: var(--dim); }
+  .log-prev     { color: var(--cyan); }
+
+  /* Cursor */
+  .cursor { display: inline-block; width: 7px; height: 13px; background: var(--green); animation: blink 1s step-end infinite; vertical-align: middle; margin-left: 2px; }
+
+  /* Attack counter ring */
+  .counter-ring {
+    width: 48px; height: 48px; border-radius: 50%;
+    border: 2px solid var(--cyan);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    font-size: 16px; font-weight: bold;
+    color: var(--cyan);
+    margin-left: auto;
+  }
+  .counter-ring small { font-size: 7px; color: var(--dim); letter-spacing: 1px; }
+
+  @media (max-width: 900px) {
+    .main-grid { grid-template-columns: 1fr; }
+    .c-section, .log-section { grid-column: 1; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ── HEADER ── -->
+<header>
+  <div class="logo"><span>OS</span> Security Monitor</div>
+  <div class="header-right">
+    <span class="clock" id="clk">──────────────────</span>
+    <span class="badge">C BACKEND v2.0</span>
+  </div>
+</header>
+
+<!-- ── STATUS BAR ── -->
+<div id="status-bar">
+  <div class="stat-item">
+    <span class="stat-label">SYSTEM</span>
+    <span class="stat-val" id="sys-status">● SAFE</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-label">RISK LEVEL</span>
+    <span class="stat-val" id="risk-level">LOW</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-label">LAST ATTACK</span>
+    <span class="stat-val" id="last-attack">NONE</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-label">ATTACKS HEALED</span>
+    <span class="stat-val" id="healed-count">0</span>
+  </div>
+  <div class="stat-item" style="margin-left:auto;">
+    <span class="stat-label">C LOGIC</span>
+    <span class="stat-val" style="color:var(--cyan);">ACTIVE<span class="blink">▌</span></span>
+  </div>
+</div>
+
+<!-- ── MAIN GRID ── -->
+<div class="main-grid">
+
+  <!-- ══ PANEL 1: BUFFER OVERFLOW ══ -->
+  <div class="panel" id="panel-buf">
+    <div class="panel-title"><span class="icon">⚡</span> BUFFER OVERFLOW</div>
+    <div class="atk-type">Memory Bounds Violation</div>
+
+    <div class="progress-track">
+      <div class="prog-seg" id="bp0"></div>
+      <div class="prog-seg" id="bp1"></div>
+      <div class="prog-seg" id="bp2"></div>
+      <div class="prog-seg" id="bp3"></div>
+    </div>
+    <div class="phase-labels">
+      <span>DETECT</span><span>MITIGATE</span><span>HEAL</span><span>SECURE</span>
+    </div>
+
+    <div style="font-size:10px;color:var(--dim);margin-bottom:4px;">C RULE: if (strlen(input) &gt; 10) → truncate via strncpy()</div>
+
+    <div class="input-group">
+      <label>INPUT STRING (try: sanjairangasamy)</label>
+      <input id="buf-input" type="text" placeholder="type anything..." maxlength="60">
+    </div>
+
+    <!-- live strip display -->
+    <div style="font-size:9px;color:var(--dim);margin-top:8px;">LIVE BUFFER:</div>
+    <div id="buf-live">__________</div>
+
+    <div class="btn-row">
+      <button class="btn" id="buf-manual" onclick="bufferAttack('manual')">▶ Manual Attack</button>
+      <button class="btn auto" id="buf-auto" onclick="bufferAttack('auto')">⚡ Auto Attack</button>
+    </div>
+    <div class="result-box" id="buf-result"><span style="color:var(--dim);">Awaiting input…</span></div>
+  </div>
+
+  <!-- ══ PANEL 2: TRAPDOOR ══ -->
+  <div class="panel" id="panel-trap">
+    <div class="panel-title"><span class="icon">🔑</span> TRAPDOOR ATTACK</div>
+    <div class="atk-type">Hardcoded Credential</div>
+
+    <div class="progress-track">
+      <div class="prog-seg" id="tp0"></div>
+      <div class="prog-seg" id="tp1"></div>
+      <div class="prog-seg" id="tp2"></div>
+      <div class="prog-seg" id="tp3"></div>
+    </div>
+    <div class="phase-labels">
+      <span>DETECT</span><span>MITIGATE</span><span>HEAL</span><span>SECURE</span>
+    </div>
+
+    <div style="font-size:10px;color:var(--dim);margin-bottom:4px;">C RULE: if (strcmp(pwd, "admin123") == 0) → block + log</div>
+
+    <div class="input-group">
+      <label>PASSWORD INPUT (trapdoor: admin123)</label>
+      <input id="trap-input" type="password" placeholder="enter password...">
+    </div>
+
+    <div class="btn-row">
+      <button class="btn" id="trap-manual" onclick="trapdoorAttack('manual')">▶ Manual Attack</button>
+      <button class="btn auto" id="trap-auto" onclick="trapdoorAttack('auto')">⚡ Auto Attack</button>
+    </div>
+    <div class="result-box" id="trap-result"><span style="color:var(--dim);">Awaiting input…</span></div>
+  </div>
+
+  <!-- ══ PANEL 3: CACHE POISONING ══ -->
+  <div class="panel" id="panel-cache">
+    <div class="panel-title"><span class="icon">☣</span> CACHE POISONING</div>
+    <div class="atk-type">Malicious URL Injection</div>
+
+    <div class="progress-track">
+      <div class="prog-seg" id="cp0"></div>
+      <div class="prog-seg" id="cp1"></div>
+      <div class="prog-seg" id="cp2"></div>
+      <div class="prog-seg" id="cp3"></div>
+    </div>
+    <div class="phase-labels">
+      <span>DETECT</span><span>MITIGATE</span><span>HEAL</span><span>SECURE</span>
+    </div>
+
+    <div style="font-size:10px;color:var(--dim);margin-bottom:4px;">C RULE: if (strstr(url, badWords[i])) → replace URL</div>
+
+    <div class="input-group">
+      <label>URL INPUT (try: http://fake-bank.com)</label>
+      <input id="cache-input" type="text" placeholder="enter URL...">
+    </div>
+
+    <div class="btn-row">
+      <button class="btn" id="cache-manual" onclick="cacheAttack('manual')">▶ Manual Attack</button>
+      <button class="btn auto" id="cache-auto" onclick="cacheAttack('auto')">⚡ Auto Attack</button>
+    </div>
+    <div class="result-box" id="cache-result"><span style="color:var(--dim);">Awaiting input…</span></div>
+  </div>
+
+  <!-- ══ C CODE VIEWER ══ -->
+  <div class="c-section">
+    <div class="panel-title"><span class="icon">⚙</span> C BACKEND — SOURCE CODE REFERENCE</div>
+    <div class="c-tabs">
+      <button class="c-tab active" onclick="showTab('buf-code',this)">Buffer Overflow Logic</button>
+      <button class="c-tab" onclick="showTab('trap-code',this)">Trapdoor Logic</button>
+      <button class="c-tab" onclick="showTab('cache-code',this)">Cache Poisoning Logic</button>
+      <button class="c-tab" onclick="showTab('log-code',this)">Logging Function</button>
+    </div>
+
+    <div class="c-code active" id="buf-code"><span class="cmt">/* ── Buffer Overflow Detection (C Backend) ─────────────── */</span>
+<span class="kw">#define</span> SAFE_LIMIT <span class="num">10</span>
+
+<span class="kw">void</span> <span class="fn">simulate_buffer_overflow</span>() {
+    <span class="kw">char</span> input[<span class="num">256</span>];
+    <span class="kw">char</span> safe[SAFE_LIMIT + <span class="num">1</span>];
+
+    <span class="fn">fgets</span>(input, <span class="kw">sizeof</span>(input), stdin);     <span class="cmt">/* safe read */</span>
+    <span class="kw">size_t</span> len = <span class="fn">strlen</span>(input);
+
+    <span class="kw">if</span> (len &gt; SAFE_LIMIT) {
+        <span class="fn">printf</span>(<span class="str">"\n🚨 Buffer Overflow Detected!\n"</span>);
+        <span class="fn">log_event</span>(<span class="str">"ATTACK: Buffer Overflow"</span>);
+
+        <span class="cmt">/* MITIGATE: truncate using strncpy */</span>
+        <span class="fn">strncpy</span>(safe, input, SAFE_LIMIT);
+        safe[SAFE_LIMIT] = <span class="str">'\0'</span>;
+
+        <span class="fn">printf</span>(<span class="str">"✔ Truncated to: \"%s\"\n"</span>, safe);
+        <span class="fn">log_event</span>(<span class="str">"MITIGATE: Input truncated to 10 chars"</span>);
+
+        <span class="cmt">/* PREVENTION */</span>
+        <span class="fn">printf</span>(<span class="str">"💡 Use fgets() — enforce buffer limits\n"</span>);
+    }
+}</div>
+
+    <div class="c-code" id="trap-code"><span class="cmt">/* ── Trapdoor / Hardcoded Credential (C Backend) ──────── */</span>
+<span class="kw">#define</span> TRAPDOOR_PASS <span class="str">"admin123"</span>
+
+<span class="kw">void</span> <span class="fn">simulate_trapdoor</span>() {
+    <span class="kw">char</span> password[<span class="num">256</span>];
+
+    <span class="fn">fgets</span>(password, <span class="kw">sizeof</span>(password), stdin);
+    <span class="cmt">/* strip trailing newline */</span>
+    password[<span class="fn">strcspn</span>(password, <span class="str">"\n"</span>)] = <span class="str">'\0'</span>;
+
+    <span class="kw">if</span> (<span class="fn">strcmp</span>(password, TRAPDOOR_PASS) == <span class="num">0</span>) {
+        <span class="fn">printf</span>(<span class="str">"\n🚨 Trapdoor Detected!\n"</span>);
+        <span class="fn">log_event</span>(<span class="str">"ATTACK: Trapdoor — hardcoded credential matched"</span>);
+
+        <span class="cmt">/* MITIGATE: block access */</span>
+        <span class="fn">printf</span>(<span class="str">"✔ Access BLOCKED. Session terminated.\n"</span>);
+        <span class="fn">log_event</span>(<span class="str">"MITIGATE: Access blocked"</span>);
+
+        <span class="cmt">/* PREVENTION */</span>
+        <span class="fn">printf</span>(<span class="str">"💡 Use env vars / vaults — never hardcode\n"</span>);
+    }
+}</div>
+
+    <div class="c-code" id="cache-code"><span class="cmt">/* ── Cache Poisoning Detection (C Backend) ─────────────── */</span>
+<span class="kw">static const char</span> *BAD_WORDS[] = {
+    <span class="str">"fake"</span>, <span class="str">"malicious"</span>, <span class="str">"hack"</span>,
+    <span class="str">"phish"</span>, <span class="str">"exploit"</span>, <span class="str">"spoof"</span>, <span class="num">NULL</span>
+};
+
+<span class="kw">int</span> <span class="fn">contains_bad_word</span>(<span class="kw">const char</span> *url) {
+    <span class="kw">for</span> (<span class="kw">int</span> i = <span class="num">0</span>; BAD_WORDS[i] != <span class="num">NULL</span>; i++)
+        <span class="kw">if</span> (<span class="fn">strstr</span>(url, BAD_WORDS[i])) <span class="kw">return</span> <span class="num">1</span>;
+    <span class="kw">return</span> <span class="num">0</span>;
+}
+
+<span class="kw">void</span> <span class="fn">simulate_cache_poisoning</span>() {
+    <span class="kw">char</span> url[<span class="num">256</span>];
+    <span class="fn">fgets</span>(url, <span class="kw">sizeof</span>(url), stdin);
+    url[<span class="fn">strcspn</span>(url, <span class="str">"\n"</span>)] = <span class="str">'\0'</span>;
+
+    <span class="kw">if</span> (<span class="fn">contains_bad_word</span>(url)) {
+        <span class="fn">printf</span>(<span class="str">"\n🚨 Cache Poisoning Detected!\n"</span>);
+        <span class="fn">log_event</span>(<span class="str">"ATTACK: Cache Poisoning"</span>);
+
+        <span class="cmt">/* MITIGATE: replace URL */</span>
+        <span class="fn">printf</span>(<span class="str">"✔ URL replaced → https://safe-site.com\n"</span>);
+        <span class="fn">log_event</span>(<span class="str">"MITIGATE: Replaced with safe URL"</span>);
+
+        <span class="cmt">/* PREVENTION */</span>
+        <span class="fn">printf</span>(<span class="str">"💡 Use DNSSEC — sanitize all URL inputs\n"</span>);
+    }
+}</div>
+
+    <div class="c-code" id="log-code"><span class="cmt">/* ── Logging Function (C Backend) ──────────────────────── */</span>
+<span class="kw">#include</span> &lt;time.h&gt;
+<span class="kw">#define</span> LOG_FILE <span class="str">"log.txt"</span>
+
+<span class="kw">void</span> <span class="fn">log_event</span>(<span class="kw">const char</span> *event) {
+    FILE *fp = <span class="fn">fopen</span>(LOG_FILE, <span class="str">"a"</span>);   <span class="cmt">/* append mode */</span>
+    <span class="kw">if</span> (!fp) <span class="kw">return</span>;
+
+    time_t t = <span class="fn">time</span>(<span class="num">NULL</span>);
+    <span class="kw">struct</span> tm *tm_info = <span class="fn">localtime</span>(&amp;t);
+    <span class="kw">char</span> ts[<span class="num">32</span>];
+    <span class="fn">strftime</span>(ts, <span class="kw">sizeof</span>(ts),
+             <span class="str">"%Y-%m-%d %H:%M:%S"</span>, tm_info);
+
+    <span class="fn">fprintf</span>(fp, <span class="str">"[%s] %s\n"</span>, ts, event);
+    <span class="fn">fclose</span>(fp);
+    <span class="cmt">/* Every event timestamped and persisted */</span>
+}</div>
+  </div>
+
+  <!-- ══ LOG PANEL ══ -->
+  <div class="log-section">
+    <div class="log-header">
+      <div class="log-title">⚡ LIVE SYSTEM LOG — log.txt (simulated)</div>
+      <button class="log-clear" onclick="clearLog()">CLEAR</button>
+    </div>
+    <div id="log-box">
+      <div class="log-line"><span class="log-ts" id="init-ts"></span><span class="log-info">SYSTEM: Security Vulnerability Detection Framework started</span></div>
+      <div class="log-line"><span class="log-ts"></span><span class="log-info">Monitoring system… <span class="cursor"></span></span></div>
+    </div>
+  </div>
+
+</div><!-- /main-grid -->
+
+<script>
+/* ══════════════════════════════════════════════════════════
+   STATE
+══════════════════════════════════════════════════════════ */
+let healedCount = 0;
+const BAD_WORDS = ['fake','malicious','hack','phish','exploit','spoof','inject'];
+const TRAPDOOR  = 'admin123';
+const SAFE_URL  = 'https://safe-site.com';
+const SAFE_LIM  = 10;
+
+/* ══════════════════════════════════════════════════════════
+   CLOCK
+══════════════════════════════════════════════════════════ */
+function updateClock() {
+  const d = new Date();
+  document.getElementById('clk').textContent =
+    d.toISOString().replace('T',' ').slice(0,19) + ' UTC';
+}
+updateClock();
+setInterval(updateClock,1000);
+document.getElementById('init-ts').textContent =
+  new Date().toISOString().replace('T',' ').slice(0,19);
+
+/* ══════════════════════════════════════════════════════════
+   LOG
+══════════════════════════════════════════════════════════ */
+function ts() { return new Date().toISOString().replace('T',' ').slice(0,19); }
+
+function addLog(msg, cls) {
+  const box  = document.getElementById('log-box');
+  const line = document.createElement('div');
+  line.className = 'log-line';
+  line.innerHTML = `<span class="log-ts">${ts()}</span><span class="${cls}">${msg}</span>`;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+}
+
+function clearLog() {
+  document.getElementById('log-box').innerHTML =
+    '<div class="log-line"><span class="log-ts">' + ts() + '</span><span class="log-info">LOG CLEARED</span></div>';
+}
+
+/* ══════════════════════════════════════════════════════════
+   STATUS BAR
+══════════════════════════════════════════════════════════ */
+function setStatus(state) {
+  const s = document.getElementById('sys-status');
+  const r = document.getElementById('risk-level');
+  if (state === 'attack') {
+    s.textContent = '⚠ UNDER ATTACK'; s.style.color = 'var(--red)';
+    r.textContent = 'HIGH';           r.style.color = 'var(--red)';
+  } else if (state === 'healing') {
+    s.textContent = '⟳ HEALING…';     s.style.color = 'var(--orange)';
+    r.textContent = 'MEDIUM';         r.style.color = 'var(--orange)';
+  } else {
+    s.textContent = '● SAFE';         s.style.color = 'var(--green)';
+    r.textContent = 'LOW';            r.style.color = 'var(--green)';
+  }
+}
+
+function setLastAttack(name) {
+  document.getElementById('last-attack').textContent = name;
+}
+
+/* ══════════════════════════════════════════════════════════
+   PROGRESS BARS
+══════════════════════════════════════════════════════════ */
+function resetProg(prefix) {
+  for (let i=0;i<4;i++) {
+    const el = document.getElementById(prefix+i);
+    el.className = 'prog-seg';
+  }
+}
+function setProg(prefix, phase) {
+  const classes = ['detect','mitigate','heal','secure'];
+  for (let i=0;i<=phase;i++) {
+    document.getElementById(prefix+i).classList.add(classes[i]);
+  }
+}
+
+/* ══════════════════════════════════════════════════════════
+   PANEL STYLE
+══════════════════════════════════════════════════════════ */
+function setPanel(id, state) {
+  const p = document.getElementById(id);
+  p.className = 'panel ' + state;
+}
+
+/* ══════════════════════════════════════════════════════════
+   LOCK / UNLOCK BUTTONS
+══════════════════════════════════════════════════════════ */
+function lockAll() {
+  document.querySelectorAll('.btn').forEach(b=>b.disabled=true);
+}
+function unlockAll() {
+  document.querySelectorAll('.btn').forEach(b=>b.disabled=false);
+}
+
+/* ══════════════════════════════════════════════════════════
+   RESULT BOX HELPER
+══════════════════════════════════════════════════════════ */
+function setResult(id, html) {
+  document.getElementById(id).innerHTML = html;
+}
+
+/* ══════════════════════════════════════════════════════════
+   LIVE BUFFER STRIP ANIMATION
+══════════════════════════════════════════════════════════ */
+async function animateStrip(full, target) {
+  const el = document.getElementById('buf-live');
+  el.style.color = 'var(--red)';
+  let cur = full;
+  while (cur.length > target) {
+    cur = cur.slice(0, -1);
+    el.textContent = cur + '▌';
+    await sleep(80);
+  }
+  el.style.color = 'var(--green)';
+  el.textContent = cur;
+}
+
+/* ══════════════════════════════════════════════════════════
+   SLEEP
+══════════════════════════════════════════════════════════ */
+function sleep(ms) { return new Promise(r=>setTimeout(r,ms)); }
+
+/* ══════════════════════════════════════════════════════════
+   1. BUFFER OVERFLOW
+══════════════════════════════════════════════════════════ */
+async function bufferAttack(mode) {
+  let input = mode === 'auto'
+    ? 'AAAAAAAAAAAAAAAAAAAAAAAAA'   // 25 chars auto payload
+    : document.getElementById('buf-input').value.trim();
+
+  if (!input) { addLog('⚠ No input provided for Buffer Overflow', 'log-info'); return; }
+
+  lockAll();
+  resetProg('bp');
+  setPanel('panel-buf','');
+
+  const live = document.getElementById('buf-live');
+  live.style.color = 'var(--green)';
+  live.textContent = input;
+
+  if (input.length > SAFE_LIM) {
+    /* ─ PHASE 0: DETECT ─ */
+    setStatus('attack'); setLastAttack('BUFFER OVERFLOW');
+    setPanel('panel-buf','danger'); setProg('bp',0);
+    addLog(`🚨 ATTACK: Buffer Overflow — input "${input}" (${input.length} chars > limit ${SAFE_LIM})`, 'log-detect');
+    setResult('buf-result',
+      `<span class="r-detect">🚨 BUFFER OVERFLOW DETECTED</span><br>
+       Input length: <b>${input.length}</b> chars — Limit: <b>${SAFE_LIM}</b><br>
+       <span style="color:var(--red)">→ C: if (strlen(input) > SAFE_LIMIT) triggered</span>`);
+
+    await sleep(900);
+
+    /* ─ PHASE 1: MITIGATE (3 s strip) ─ */
+    setPanel('panel-buf','healing'); setProg('bp',1);
+    addLog('⚠ MITIGATE: Running strncpy() — stripping excess characters…', 'log-mitigate');
+    setResult('buf-result',
+      `<span class="r-mitigate">⚠ MITIGATION IN PROGRESS</span><br>
+       → C: <code>strncpy(safe, input, SAFE_LIMIT);</code><br>
+       → Stripping ${input.length - SAFE_LIM} excess character(s)…`);
+
+    // animate strip over ~3 s
+    await animateStrip(input, SAFE_LIM);
+    await sleep(3000 - input.length * 80);   // pad to ~3 s total
+
+    const truncated = input.slice(0, SAFE_LIM);
+
+    /* ─ PHASE 2: HEAL ─ */
+    setProg('bp',2);
+    addLog(`✔ HEAL: Input truncated → "${truncated}"`, 'log-heal');
+    setResult('buf-result',
+      `<span class="r-heal">⟳ HEALING APPLIED</span><br>
+       Safe value: <b>"${truncated}"</b> (${SAFE_LIM} chars)<br>
+       → Buffer sanitised. Writing to safe buffer.`);
+
+    await sleep(1200);
+
+    /* ─ PHASE 3: SECURE ─ */
+    setStatus('safe');
+    setPanel('panel-buf','safe'); setProg('bp',3);
+    healedCount++;
+    document.getElementById('healed-count').textContent = healedCount;
+    addLog(`✔ SECURE: Buffer Overflow healed. Safe value: "${truncated}"`, 'log-secure');
+    addLog('💡 PREVENTION: Use fgets() — enforce buffer size limits — bounds check', 'log-prev');
+    setResult('buf-result',
+      `<span class="r-secure">✔ SYSTEM SECURED</span><br>
+       Corrected input: <b>"${truncated}"</b><br>
+       <span class="r-prev">💡 Prevention: Use fgets(), enforce SAFE_LIMIT, apply bounds checking</span>`);
+
+    live.textContent = truncated;
+
+  } else {
+    addLog(`✔ STATUS: Input "${input}" within safe limit (${input.length}/${SAFE_LIM})`, 'log-secure');
+    setResult('buf-result',
+      `<span class="r-secure">✔ No overflow — input within safe limit.</span><br>(${input.length} chars ≤ ${SAFE_LIM})`);
+    setPanel('panel-buf','safe'); resetProg('bp'); setProg('bp',3);
+    live.textContent = input;
+  }
+  unlockAll();
+}
+
+/* ══════════════════════════════════════════════════════════
+   2. TRAPDOOR ATTACK
+══════════════════════════════════════════════════════════ */
+async function trapdoorAttack(mode) {
+  let pwd = mode === 'auto'
+    ? TRAPDOOR
+    : document.getElementById('trap-input').value;
+
+  if (!pwd) { addLog('⚠ No password provided for Trapdoor check', 'log-info'); return; }
+
+  lockAll();
+  resetProg('tp');
+  setPanel('panel-trap','');
+
+  if (pwd === TRAPDOOR) {
+    /* ─ PHASE 0: DETECT ─ */
+    setStatus('attack'); setLastAttack('TRAPDOOR');
+    setPanel('panel-trap','danger'); setProg('tp',0);
+    addLog(`🚨 ATTACK: Trapdoor — password matched hardcoded value "${TRAPDOOR}"`, 'log-detect');
+    setResult('trap-result',
+      `<span class="r-detect">🚨 TRAPDOOR DETECTED</span><br>
+       Password matched: <b>"${TRAPDOOR}"</b><br>
+       → C: strcmp(password, TRAPDOOR_PASS) == 0`);
+
+    await sleep(900);
+
+    /* ─ PHASE 1: MITIGATE ─ */
+    setPanel('panel-trap','healing'); setProg('tp',1);
+    addLog('⚠ MITIGATE: Blocking access — terminating session…', 'log-mitigate');
+    setResult('trap-result',
+      `<span class="r-mitigate">⚠ BLOCKING ACCESS</span><br>
+       → Session terminated immediately<br>
+       → Incident written to log.txt`);
+
+    await sleep(3000);
+
+    /* ─ PHASE 2: HEAL ─ */
+    setProg('tp',2);
+    addLog('✔ HEAL: Credential neutralised — session cleared', 'log-heal');
+    setResult('trap-result',
+      `<span class="r-heal">⟳ NEUTRALISING CREDENTIAL</span><br>
+       → Auth context cleared<br>
+       → Audit trail written`);
+
+    await sleep(1200);
+
+    /* ─ PHASE 3: SECURE ─ */
+    setStatus('safe');
+    setPanel('panel-trap','safe'); setProg('tp',3);
+    healedCount++;
+    document.getElementById('healed-count').textContent = healedCount;
+    addLog('✔ SECURE: Trapdoor access blocked. System secured.', 'log-secure');
+    addLog('💡 PREVENTION: Remove hardcoded credentials — use env vars / vaults — enable MFA', 'log-prev');
+    setResult('trap-result',
+      `<span class="r-secure">✔ SYSTEM SECURED</span><br>
+       Access denied and logged.<br>
+       <span class="r-prev">💡 Prevention: No hardcoded creds — env vars — secure vaults — MFA</span>`);
+
+  } else {
+    addLog(`✔ STATUS: Password "${pwd.slice(0,3)}***" — no trapdoor match`, 'log-secure');
+    setResult('trap-result',
+      `<span class="r-secure">✔ Password not a trapdoor. Access granted normally.</span>`);
+    setPanel('panel-trap','safe'); resetProg('tp'); setProg('tp',3);
+  }
+  unlockAll();
+}
+
+/* ══════════════════════════════════════════════════════════
+   3. CACHE POISONING
+══════════════════════════════════════════════════════════ */
+function hasBadWord(url) {
+  return BAD_WORDS.some(w => url.toLowerCase().includes(w));
+}
+
+async function cacheAttack(mode) {
+  const autoUrls = [
+    'http://fake-bank.com',
+    'https://malicious-login.net',
+    'http://phish-paypal.ru',
+    'https://hack-me.io/exploit'
+  ];
+  let url = mode === 'auto'
+    ? autoUrls[Math.floor(Math.random()*autoUrls.length)]
+    : document.getElementById('cache-input').value.trim();
+
+  if (!url) { addLog('⚠ No URL provided for Cache Poisoning check', 'log-info'); return; }
+
+  lockAll();
+  resetProg('cp');
+  setPanel('panel-cache','');
+
+  if (hasBadWord(url)) {
+    /* ─ PHASE 0: DETECT ─ */
+    setStatus('attack'); setLastAttack('CACHE POISONING');
+    setPanel('panel-cache','danger'); setProg('cp',0);
+    const hit = BAD_WORDS.find(w => url.toLowerCase().includes(w));
+    addLog(`🚨 ATTACK: Cache Poisoning — URL "${url}" contains bad word "${hit}"`, 'log-detect');
+    setResult('cache-result',
+      `<span class="r-detect">🚨 CACHE POISONING DETECTED</span><br>
+       URL: <b>${url}</b><br>
+       → C: strstr(url, "${hit}") triggered`);
+
+    await sleep(900);
+
+    /* ─ PHASE 1: MITIGATE ─ */
+    setPanel('panel-cache','healing'); setProg('cp',1);
+    addLog(`⚠ MITIGATE: Flushing poisoned cache entry — replacing URL…`, 'log-mitigate');
+    setResult('cache-result',
+      `<span class="r-mitigate">⚠ FLUSHING CACHE</span><br>
+       → Poisoned entry removed<br>
+       → Replacing with: <b>${SAFE_URL}</b>`);
+
+    await sleep(3000);
+
+    /* ─ PHASE 2: HEAL ─ */
+    setProg('cp',2);
+    addLog(`✔ HEAL: URL replaced → "${SAFE_URL}"`, 'log-heal');
+    setResult('cache-result',
+      `<span class="r-heal">⟳ CACHE REPAIRED</span><br>
+       Safe URL cached: <b>${SAFE_URL}</b>`);
+
+    await sleep(1200);
+
+    /* ─ PHASE 3: SECURE ─ */
+    setStatus('safe');
+    setPanel('panel-cache','safe'); setProg('cp',3);
+    healedCount++;
+    document.getElementById('healed-count').textContent = healedCount;
+    addLog(`✔ SECURE: Cache Poisoning healed. Safe URL in cache.`, 'log-secure');
+    addLog('💡 PREVENTION: Validate/sanitize all URLs — DNSSEC — cache-control headers', 'log-prev');
+    setResult('cache-result',
+      `<span class="r-secure">✔ SYSTEM SECURED</span><br>
+       Active URL: <b>${SAFE_URL}</b><br>
+       <span class="r-prev">💡 Prevention: Input sanitization — DNSSEC — cache-control headers</span>`);
+
+    document.getElementById('cache-input').value = SAFE_URL;
+
+  } else {
+    addLog(`✔ STATUS: URL "${url}" passed cache poisoning check`, 'log-secure');
+    setResult('cache-result',
+      `<span class="r-secure">✔ URL appears safe. Caching approved.</span>`);
+    setPanel('panel-cache','safe'); resetProg('cp'); setProg('cp',3);
+  }
+  unlockAll();
+}
+
+/* ══════════════════════════════════════════════════════════
+   C CODE TABS
+══════════════════════════════════════════════════════════ */
+function showTab(id, btn) {
+  document.querySelectorAll('.c-code').forEach(el=>el.classList.remove('active'));
+  document.querySelectorAll('.c-tab').forEach(el=>el.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+}
+
+/* live buffer preview while typing */
+document.getElementById('buf-input').addEventListener('input', function() {
+  const v = this.value;
+  const live = document.getElementById('buf-live');
+  live.textContent = v || '__________';
+  live.style.color = v.length > SAFE_LIM ? 'var(--red)' : 'var(--green)';
+});
+</script>
+</body>
+</html>
